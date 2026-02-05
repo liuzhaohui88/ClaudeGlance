@@ -237,116 +237,33 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // MARK: - Auto Install Hook
+    /// 启动时自动安装 hook，直接复用 HookInstaller 的逻辑，不依赖 Bundle 资源
     private func autoInstallHookIfNeeded() {
-        // 从 Bundle 中读取脚本
-        guard let bundleScriptURL = Bundle.main.url(
-            forResource: "claude-glance-reporter",
-            withExtension: "sh",
-            subdirectory: "Scripts"
-        ) else {
-            print("Hook script not found in bundle, skipping auto-install")
+        // 检查是否已经安装且是最新的
+        let hookStatus = HookChecker.checkHookInstallation()
+
+        switch hookStatus {
+        case .installed:
+            print("[ClaudeGlance] Hook already installed and configured")
             return
+        case .notInstalled:
+            print("[ClaudeGlance] Hook not installed, installing...")
+        case .misconfigured(let msg):
+            print("[ClaudeGlance] Hook misconfigured: \(msg), reinstalling...")
+        case .unknown:
+            print("[ClaudeGlance] Hook status unknown, checking installation...")
         }
 
-        let hooksDir = NSString(string: "~/.claude/hooks").expandingTildeInPath
-        let targetPath = (hooksDir as NSString).appendingPathComponent("claude-glance-reporter.sh")
-
-        do {
-            // 创建 hooks 目录
-            try FileManager.default.createDirectory(atPath: hooksDir, withIntermediateDirectories: true)
-
-            // 读取 Bundle 中的脚本内容
-            let scriptContent = try String(contentsOf: bundleScriptURL, encoding: .utf8)
-
-            // 检查是否需要更新（比较内容）
-            let needsUpdate: Bool
-            if FileManager.default.fileExists(atPath: targetPath) {
-                let existingContent = try String(contentsOfFile: targetPath, encoding: .utf8)
-                needsUpdate = (existingContent != scriptContent)
-            } else {
-                needsUpdate = true
-            }
-
-            if needsUpdate {
-                // 写入脚本
-                try scriptContent.write(toFile: targetPath, atomically: true, encoding: .utf8)
-
-                // 设置可执行权限
-                try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: targetPath)
-
-                print("Hook script installed to: \(targetPath)")
-
-                // 更新 settings.json
-                updateSettingsJsonWithHook()
-            } else {
-                print("Hook script already up-to-date")
-            }
-        } catch {
-            print("Failed to auto-install hook: \(error)")
-        }
-    }
-
-    private func updateSettingsJsonWithHook() {
-        let settingsPath = NSString(string: "~/.claude/settings.json").expandingTildeInPath
-        let glanceCommand = "claude-glance-reporter.sh"
-        let hookTypes = ["PreToolUse", "PostToolUse", "Notification", "Stop"]
-
-        do {
-            var settings: [String: Any] = [:]
-
-            // 读取现有配置
-            if FileManager.default.fileExists(atPath: settingsPath) {
-                let data = try Data(contentsOf: URL(fileURLWithPath: settingsPath))
-                if let existingSettings = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                    settings = existingSettings
+        // 使用 HookInstaller 进行安装（同步执行，确保启动时完成）
+        HookInstaller.install { result in
+            DispatchQueue.main.async {
+                switch result {
+                case .success:
+                    print("[ClaudeGlance] Hook installed successfully")
+                case .failure(let error):
+                    print("[ClaudeGlance] Failed to install hook: \(error.localizedDescription)")
                 }
             }
-
-            // 获取或创建 hooks 字典
-            var hooks = settings["hooks"] as? [String: Any] ?? [:]
-
-            // 对每个 hook 类型进行智能合并
-            for hookType in hookTypes {
-                let glanceEntry: [String: Any] = [
-                    "matcher": "*",
-                    "hooks": [
-                        ["type": "command", "command": "~/.claude/hooks/claude-glance-reporter.sh \(hookType)"]
-                    ]
-                ]
-
-                if var existingArray = hooks[hookType] as? [[String: Any]] {
-                    // 检查是否已经有 claude-glance-reporter 的配置
-                    let glanceIndex = existingArray.firstIndex { matcher in
-                        guard let hooksList = matcher["hooks"] as? [[String: Any]] else { return false }
-                        return hooksList.contains { hook in
-                            guard let command = hook["command"] as? String else { return false }
-                            return command.contains(glanceCommand)
-                        }
-                    }
-
-                    if let index = glanceIndex {
-                        // 已存在，更新它
-                        existingArray[index] = glanceEntry
-                    } else {
-                        // 不存在，追加到数组末尾
-                        existingArray.append(glanceEntry)
-                    }
-                    hooks[hookType] = existingArray
-                } else {
-                    // 该 hook 类型不存在，创建新数组
-                    hooks[hookType] = [glanceEntry]
-                }
-            }
-
-            settings["hooks"] = hooks
-
-            // 写回文件
-            let data = try JSONSerialization.data(withJSONObject: settings, options: [.prettyPrinted, .sortedKeys])
-            try data.write(to: URL(fileURLWithPath: settingsPath))
-
-            print("Settings.json updated successfully")
-        } catch {
-            print("Failed to update settings.json: \(error)")
         }
     }
 
@@ -799,22 +716,54 @@ struct HookInstaller {
         # Claude Glance Hook Reporter (Auto-generated)
         #
 
-        set -e
-
         GLANCE_SOCKET="/tmp/claude-glance.sock"
         GLANCE_HTTP="http://localhost:19847/api/status"
         PROTOCOL_VERSION=1
 
         get_session_id() {
+            # 1. 优先使用 Claude 提供的会话 ID
             if [[ -n "$CLAUDE_SESSION_ID" ]]; then
                 echo "$CLAUDE_SESSION_ID"
                 return
             fi
 
+            # 2. iTerm2 分割窗口：每个 pane 有独立的 ITERM_SESSION_ID
+            if [[ -n "$ITERM_SESSION_ID" ]]; then
+                if command -v md5 &> /dev/null; then
+                    echo "$ITERM_SESSION_ID" | md5 | head -c 8
+                else
+                    echo "$ITERM_SESSION_ID" | md5sum | head -c 8
+                fi
+                return
+            fi
+
+            # 3. Ghostty 分割窗口：用 GHOSTTY_RESOURCES_DIR + 父进程 ID 区分
+            if [[ -n "$GHOSTTY_RESOURCES_DIR" ]]; then
+                if command -v md5 &> /dev/null; then
+                    echo "ghostty-$PPID" | md5 | head -c 8
+                else
+                    echo "ghostty-$PPID" | md5sum | head -c 8
+                fi
+                return
+            fi
+
+            # 4. 其他终端：尝试用 TERM_SESSION_ID
+            if [[ -n "$TERM_SESSION_ID" ]]; then
+                if command -v md5 &> /dev/null; then
+                    echo "$TERM_SESSION_ID" | md5 | head -c 8
+                else
+                    echo "$TERM_SESSION_ID" | md5sum | head -c 8
+                fi
+                return
+            fi
+
+            # 5. 最后兜底：用 TTY + PPID 组合
+            local tty_info
+            tty_info=$(tty 2>/dev/null || echo "notty")
             if command -v md5 &> /dev/null; then
-                tty 2>/dev/null | md5 | head -c 8
+                echo "${tty_info}-${PPID}" | md5 | head -c 8
             elif command -v md5sum &> /dev/null; then
-                tty 2>/dev/null | md5sum | head -c 8
+                echo "${tty_info}-${PPID}" | md5sum | head -c 8
             else
                 echo "session-$$"
             fi
@@ -854,7 +803,8 @@ struct HookInstaller {
             cwd=$(pwd)
 
             local timestamp
-            timestamp=$(date +%s%3N 2>/dev/null || date +%s)
+            # macOS 的 date 不支持 %N（纳秒/毫秒），直接用秒级时间戳再补三个0
+            timestamp=$(date +%s)000
 
             local payload
             payload=$(cat <<EOF

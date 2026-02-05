@@ -1,41 +1,62 @@
 #!/bin/bash
 #
 # claude-glance-reporter.sh
-# Claude Glance Hook Reporter
-#
-# 这个脚本通过 Claude Code hooks 将状态信息发送给 Claude Glance HUD
-#
-# 使用方法:
-#   1. 将此脚本复制到 ~/.claude/hooks/
-#   2. 在 ~/.claude/settings.json 中配置 hooks
+# Claude Glance Hook Reporter (Auto-generated)
 #
 
-set -e
-
-# 配置
 GLANCE_SOCKET="/tmp/claude-glance.sock"
 GLANCE_HTTP="http://localhost:19847/api/status"
 PROTOCOL_VERSION=1
 
-# 获取会话标识
 get_session_id() {
-    # 优先使用 Claude 提供的会话 ID
+    # 1. 优先使用 Claude 提供的会话 ID
     if [[ -n "$CLAUDE_SESSION_ID" ]]; then
         echo "$CLAUDE_SESSION_ID"
         return
     fi
 
-    # 否则基于 TTY 生成
+    # 2. iTerm2 分割窗口：每个 pane 有独立的 ITERM_SESSION_ID
+    if [[ -n "$ITERM_SESSION_ID" ]]; then
+        if command -v md5 &> /dev/null; then
+            echo "$ITERM_SESSION_ID" | md5 | head -c 8
+        else
+            echo "$ITERM_SESSION_ID" | md5sum | head -c 8
+        fi
+        return
+    fi
+
+    # 3. Ghostty 分割窗口：用 GHOSTTY_RESOURCES_DIR + 父进程 ID 区分
+    if [[ -n "$GHOSTTY_RESOURCES_DIR" ]]; then
+        if command -v md5 &> /dev/null; then
+            echo "ghostty-$PPID" | md5 | head -c 8
+        else
+            echo "ghostty-$PPID" | md5sum | head -c 8
+        fi
+        return
+    fi
+
+    # 4. 其他终端：尝试用 TERM_SESSION_ID
+    if [[ -n "$TERM_SESSION_ID" ]]; then
+        if command -v md5 &> /dev/null; then
+            echo "$TERM_SESSION_ID" | md5 | head -c 8
+        else
+            echo "$TERM_SESSION_ID" | md5sum | head -c 8
+        fi
+        return
+    fi
+
+    # 5. 最后兜底：用 TTY + PPID 组合
+    local tty_info
+    tty_info=$(tty 2>/dev/null || echo "notty")
     if command -v md5 &> /dev/null; then
-        tty 2>/dev/null | md5 | head -c 8
+        echo "${tty_info}-${PPID}" | md5 | head -c 8
     elif command -v md5sum &> /dev/null; then
-        tty 2>/dev/null | md5sum | head -c 8
+        echo "${tty_info}-${PPID}" | md5sum | head -c 8
     else
         echo "session-$$"
     fi
 }
 
-# 获取终端名称
 get_terminal_name() {
     if [[ -n "$TERM_PROGRAM" ]]; then
         echo "$TERM_PROGRAM"
@@ -48,20 +69,15 @@ get_terminal_name() {
     fi
 }
 
-# 主逻辑
 main() {
     local hook_event="$1"
-
-    # 从 stdin 读取 hook 输入
     local hook_input
     hook_input=$(cat)
 
-    # 如果输入为空，使用空对象
     if [[ -z "$hook_input" ]]; then
         hook_input="{}"
     fi
 
-    # 获取元数据
     local session_id
     session_id=$(get_session_id)
 
@@ -75,9 +91,9 @@ main() {
     cwd=$(pwd)
 
     local timestamp
-    timestamp=$(date +%s%3N 2>/dev/null || date +%s)
+    # macOS 的 date 不支持 %N（纳秒/毫秒），直接用秒级时间戳再补三个0
+    timestamp=$(date +%s)000
 
-    # 构建 JSON payload
     local payload
     payload=$(cat <<EOF
 {
@@ -93,19 +109,16 @@ main() {
 EOF
 )
 
-    # 发送到 HUD
     send_to_hud "$payload"
 }
 
 send_to_hud() {
     local payload="$1"
 
-    # 优先使用 Unix Socket
     if [[ -S "$GLANCE_SOCKET" ]]; then
         echo "$payload" | nc -U "$GLANCE_SOCKET" 2>/dev/null && return 0
     fi
 
-    # 降级到 HTTP
     if command -v curl &> /dev/null; then
         curl -s -X POST "$GLANCE_HTTP" \
             -H "Content-Type: application/json" \
@@ -116,7 +129,6 @@ send_to_hud() {
     fi
 }
 
-# 运行
 main "$@"
 
 exit 0
