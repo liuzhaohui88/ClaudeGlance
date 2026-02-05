@@ -238,6 +238,8 @@ struct TerminalBadge: View {
         switch terminal.lowercased() {
         case let t where t.contains("iterm"):
             return "iT"
+        case let t where t.contains("ghostty"):
+            return "Gh"
         case let t where t.contains("warp"):
             return "W"
         case let t where t.contains("hyper"):
@@ -259,6 +261,8 @@ struct TerminalBadge: View {
         switch terminal.lowercased() {
         case let t where t.contains("iterm"):
             return .green
+        case let t where t.contains("ghostty"):
+            return .orange
         case let t where t.contains("warp"):
             return .purple
         case let t where t.contains("vscode"), let t where t.contains("code"):

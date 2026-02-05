@@ -154,10 +154,23 @@ class HUDWindowController: NSWindowController {
         if sessions.isEmpty {
             newSize = NSSize(width: 48, height: 48)
         } else {
-            let cardHeight: CGFloat = 56
+            // Base card height (collapsed state)
+            let baseCardHeight: CGFloat = 56
+            // Extra height when expanded (ToolHistoryPanel: divider + up to 5 items)
+            let expandedExtraHeight: CGFloat = 120
             let padding: CGFloat = 16
             let spacing: CGFloat = 8
-            let height = padding + CGFloat(sessions.count) * cardHeight + CGFloat(max(0, sessions.count - 1)) * spacing
+
+            // Calculate total height considering expanded sessions
+            var totalCardsHeight: CGFloat = 0
+            for session in sessions {
+                totalCardsHeight += baseCardHeight
+                if session.isExpanded && !session.toolHistory.isEmpty {
+                    totalCardsHeight += expandedExtraHeight
+                }
+            }
+
+            let height = padding + totalCardsHeight + CGFloat(max(0, sessions.count - 1)) * spacing
             newSize = NSSize(width: 320, height: height)
         }
 

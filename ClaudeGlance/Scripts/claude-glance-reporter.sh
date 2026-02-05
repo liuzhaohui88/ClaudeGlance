@@ -64,6 +64,8 @@ get_terminal_name() {
         echo "$TERMINAL_EMULATOR"
     elif [[ -n "$ITERM_SESSION_ID" ]]; then
         echo "iTerm2"
+    elif [[ -n "$GHOSTTY_RESOURCES_DIR" ]]; then
+        echo "Ghostty"
     else
         echo "Terminal"
     fi
