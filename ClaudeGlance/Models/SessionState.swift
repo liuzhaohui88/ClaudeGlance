@@ -51,9 +51,9 @@ struct SessionState: Identifiable, Codable {
 
     // MARK: - Timeout Constants
     private static let completedTimeout: TimeInterval = 30      // completed/error 状态 30 秒后消失
-    private static let waitingTimeout: TimeInterval = 90        // waiting 状态 90 秒后自动视为结束
-    private static let activeTimeout: TimeInterval = 60         // thinking/reading/writing 60秒无更新后消失
+    private static let activeTimeout: TimeInterval = 300        // thinking/reading/writing 5分钟无更新后消失
     private static let longOperationThreshold: TimeInterval = 30 // 超过 30 秒视为长时间操作
+    // waiting 状态不再自动超时，必须用户手动关闭或收到新事件
 
     // 是否已经过了延迟显示时间
     var isReadyToDisplay: Bool {
@@ -76,8 +76,8 @@ struct SessionState: Identifiable, Codable {
             // 已完成或出错的会话，30秒后消失
             return elapsed < Self.completedTimeout
         case .waiting:
-            // waiting 状态 90 秒后消失（假设对话已结束）
-            return elapsed < Self.waitingTimeout
+            // waiting 状态永不自动消失，必须用户手动关闭
+            return true
         case .thinking, .reading, .writing:
             // 工作状态保持更长时间（Claude 可能在长时间思考）
             return elapsed < Self.activeTimeout
@@ -104,12 +104,10 @@ struct SessionState: Identifiable, Codable {
         return status == .waiting
     }
 
-    // waiting 状态是否即将超时（用于显示倒计时或提示）
+    // waiting 状态不再显示倒计时（因为不会自动消失）
     var waitingSecondsRemaining: Int? {
-        guard status == .waiting else { return nil }
-        let elapsed = Date().timeIntervalSince(lastUpdate)
-        let remaining = Self.waitingTimeout - elapsed
-        return remaining > 0 ? Int(remaining) : 0
+        // waiting 状态永不自动消失，不需要显示倒计时
+        return nil
     }
 
     // 计算会话是否正在消失（完成后 5 秒开始渐隐）

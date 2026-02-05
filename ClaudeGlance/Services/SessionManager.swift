@@ -497,9 +497,9 @@ class SessionManager: ObservableObject {
                     sessionsToRemove.append(key)
                 }
             }
-            // 对于工作状态（reading/writing/thinking），超过60秒无更新则标记为completed
+            // 对于工作状态（reading/writing/thinking），超过5分钟无更新则标记为completed
             else if session.status == .reading || session.status == .writing || session.status == .thinking {
-                if elapsed > 60 {
+                if elapsed > 300 {
                     var updatedSession = session
                     updatedSession.status = .completed
                     updatedSession.currentAction = "Task completed"
@@ -512,12 +512,8 @@ class SessionManager: ObservableObject {
                     playNotificationSound(.completion)
                 }
             }
-            // 对于waiting状态，90秒后移除
-            else if session.status == .waiting {
-                if elapsed > 90 {
-                    sessionsToRemove.append(key)
-                }
-            }
+            // waiting 状态永不自动移除，必须用户手动关闭
+            // else if session.status == .waiting { ... }
         }
 
         for key in sessionsToRemove {
