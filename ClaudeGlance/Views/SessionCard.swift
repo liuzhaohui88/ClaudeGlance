@@ -31,7 +31,8 @@ struct SessionCard: View {
                             .foregroundColor(.yellow.opacity(0.9))
                             .lineLimit(1)
                     } else if session.isStillWaiting {
-                        Text("Waiting for response...")
+                        // waiting 超过 30 秒，保留原始通知内容，用橙色高亮提醒
+                        Text(session.currentAction)
                             .font(.system(size: 13, weight: .medium))
                             .foregroundColor(.orange.opacity(0.9))
                             .lineLimit(1)
